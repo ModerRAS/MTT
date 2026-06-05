@@ -32,6 +32,7 @@ import com.mtt.app.domain.util.LanguageDetector
 import com.mtt.app.domain.usecase.ExtractTermsUseCase
 import com.mtt.app.domain.usecase.TranslateTextsUseCase
 import com.mtt.app.service.TranslationService
+import com.mtt.app.ui.common.TranslationJobConfigRestorer
 import com.mtt.app.ui.glossary.ExtractionProgress
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -165,6 +166,7 @@ class HomeViewModel @Inject constructor(
     private var maxTokens: Int = 16384
     private var glossaryEntries: List<GlossaryEntryEntity> = emptyList()
     private var modelInfo: ModelInfo = ModelRegistry.defaultOpenAiModel
+    private var resumedConfigOverride: TranslationConfig? = null
 
     init {
         loadCustomModelsFromStorage()
@@ -414,6 +416,7 @@ class HomeViewModel @Inject constructor(
     // ── File selection ─────────────────────────────
 
     fun onFileSelected(uri: Uri, fileName: String? = null) {
+        clearResumedConfigOverride()
         _uiState.update { it.copy(screenState = ScreenState.Loading("Reading file..."), selectedFileUri = uri.toString()) }
         if (fileName != null) _uiState.update { it.copy(selectedFileName = fileName) }
 
@@ -485,6 +488,12 @@ class HomeViewModel @Inject constructor(
         TaskType.POLISH -> TranslationMode.POLISH
         TaskType.PROOFREAD -> TranslationMode.PROOFREAD
         TaskType.EXTRACT -> TranslationMode.TRANSLATE // fallback
+    }
+
+    private fun modeToTaskType(mode: TranslationMode): TaskType = when (mode) {
+        TranslationMode.TRANSLATE -> TaskType.TRANSLATE
+        TranslationMode.POLISH -> TaskType.POLISH
+        TranslationMode.PROOFREAD -> TaskType.PROOFREAD
     }
 
     private fun detectLanguagesFor(texts: List<String>): Pair<String, String> {
@@ -659,6 +668,9 @@ class HomeViewModel @Inject constructor(
         val safeSourceLang = _uiState.value.sourceLang
         val safeTargetLang = _uiState.value.targetLang
         val safeGlossary = glossaryEntries
+        resumedConfigOverride?.let { restored ->
+            return restored.copy(glossaryEntries = safeGlossary)
+        }
         val safePromptProfile = loadPromptProfile()
 
         val savedBatchSize = secureStorage.getValue(SecureStorage.KEY_BATCH_SIZE)?.toIntOrNull() ?: 50
@@ -1029,20 +1041,29 @@ class HomeViewModel @Inject constructor(
                 }
 
                 reloadGlossaryEntriesSync()
-                loadActiveConfig()
+                val restoredConfig = TranslationJobConfigRestorer.restore(
+                    configJson = meta.configJson,
+                    secureStorage = secureStorage,
+                    glossaryEntries = glossaryEntries
+                )
+                resumedConfigOverride = restoredConfig
+                modelInfo = restoredConfig.model
+                temperature = restoredConfig.temperature
+                maxTokens = restoredConfig.maxTokens
 
                 sourceTexts = restoredTexts
                 sourceTextMap = restoredMap
                 translatedResults = emptyList()
                 sourceTextRepository.setSourceTexts(restoredMap)
-                val detectedLanguages = detectLanguagesFor(restoredTexts)
 
                 _uiState.update {
                     it.copy(
+                        taskType = modeToTaskType(restoredConfig.mode),
                         selectedFileName = meta.sourceFileName,
                         selectedFileUri = meta.sourceFileUri,
-                        sourceLang = detectedLanguages.first,
-                        targetLang = detectedLanguages.second,
+                        sourceLang = restoredConfig.sourceLang,
+                        targetLang = restoredConfig.targetLang,
+                        currentModelName = restoredConfig.model.displayName,
                         progress = TranslationProgress(
                             totalItems = restoredTexts.size,
                             completedItems = 0,
@@ -1060,6 +1081,12 @@ class HomeViewModel @Inject constructor(
                 _uiState.update { it.copy(screenState = ScreenState.Error("无法恢复翻译任务")) }
             }
         }
+    }
+
+    private fun clearResumedConfigOverride() {
+        if (resumedConfigOverride == null) return
+        resumedConfigOverride = null
+        loadActiveConfig()
     }
 
     private suspend fun reloadGlossaryEntriesSync() {

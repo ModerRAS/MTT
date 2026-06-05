@@ -8,7 +8,14 @@ import com.mtt.app.data.io.SourceTextRepository
 import com.mtt.app.data.local.dao.ExtractionJobDao
 import com.mtt.app.data.local.dao.GlossaryDao
 import com.mtt.app.data.local.dao.TranslationJobDao
+import com.mtt.app.data.model.ChannelConfig
+import com.mtt.app.data.model.ChannelType
+import com.mtt.app.data.model.LlmProvider
+import com.mtt.app.data.model.ModelInfo
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.model.TranslationConfig
+import com.mtt.app.data.model.TranslationJobEntity
+import com.mtt.app.data.model.TranslationJobSummary
 import com.mtt.app.data.model.TranslationMode
 import com.mtt.app.data.model.TranslationProgress
 import com.mtt.app.data.model.TranslationUiState
@@ -19,6 +26,7 @@ import com.mtt.app.domain.usecase.TranslateTextsUseCase
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -39,7 +47,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 /**
  * Unit tests for [TranslationViewModel].
@@ -64,6 +74,7 @@ class TranslationViewModelTest {
         every { getApiKey(any()) } returns null   // Return null so defaults are used
         every { getValue(any()) } returns null    // Return null for base URLs, model IDs etc.
         every { getCustomModels() } returns null  // Return null so no custom models loaded
+        every { loadChannels() } returns emptyList()
     }
     private val mockGlossaryDao: GlossaryDao = mockk(relaxed = true)
     private val mockSourceTextRepository: SourceTextRepository = mockk(relaxed = true)
@@ -78,6 +89,7 @@ class TranslationViewModelTest {
     }
 
     private lateinit var viewModel: TranslationViewModel
+    private lateinit var cacheDir: File
 
     // ── Test fixtures ─────────────────────────────
 
@@ -90,6 +102,8 @@ class TranslationViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        cacheDir = Files.createTempDirectory("mtt-translation-viewmodel-test").toFile()
+        every { context.cacheDir } returns cacheDir
         viewModel = TranslationViewModel(
             useCase, secureStorage, mockGlossaryDao, mockSourceTextRepository,
             mockExtractTermsUseCase, mockTranslationJobDao, mockExtractionJobDao,
@@ -102,6 +116,7 @@ class TranslationViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        cacheDir.deleteRecursively()
     }
 
     // ═══════════════════════════════════════════════
@@ -364,6 +379,84 @@ class TranslationViewModelTest {
         advanceUntilIdle()
 
         assertEquals(TranslationUiState.Completed, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `resumeFromJob restarts with persisted HY MT LM Studio config`() = runTest {
+        val jobId = "job-hy"
+        val baseUrl = "http://localhost:1234/v1"
+        val persistedConfig = TranslationConfig(
+            mode = TranslationMode.PROOFREAD,
+            model = ModelInfo(
+                modelId = "hy-model",
+                displayName = "HY Model",
+                contextWindow = 4096,
+                provider = LlmProvider.LmStudio(apiKey = "not-persisted", baseUrl = baseUrl),
+                isCustom = true
+            ),
+            sourceLang = "日语",
+            targetLang = "中文",
+            glossaryEntries = emptyList(),
+            promptProfile = PromptProfile.HY_MT,
+            temperature = 0.7f,
+            maxTokens = 2048,
+            batchSize = 1,
+            concurrency = 3
+        )
+        val summary = TranslationJobSummary(
+            jobId = jobId,
+            status = TranslationJobEntity.STATUS_IN_PROGRESS,
+            totalItems = 1,
+            completedItems = 0,
+            sourceFileUri = "content://resume/source.json",
+            sourceFileName = "source.json",
+            configJson = TranslationJobEntity.serializeConfig(persistedConfig),
+            createdAt = 1L,
+            updatedAt = 2L
+        )
+        every { secureStorage.loadChannels() } returns listOf(
+            ChannelConfig(
+                id = "lm-channel",
+                name = "LM Studio",
+                type = ChannelType.LM_STUDIO,
+                baseUrl = "$baseUrl/",
+                apiKey = "lm-studio-key"
+            )
+        )
+        coEvery { mockTranslationJobDao.getMetadataById(jobId) } returns summary
+        coEvery { mockTranslationJobDao.getSourceTextsJson(jobId) } returns
+            TranslationJobEntity.serializeTexts(listOf("原文"))
+        coEvery { mockTranslationJobDao.getSourceTextMapJson(jobId) } returns
+            TranslationJobEntity.serializeTextMap(mapOf("key" to "原文"))
+        val capturedConfig = slot<TranslationConfig>()
+        coEvery { useCase.invoke(any(), capture(capturedConfig)) } returns flowOf(
+            BatchResult.Success(
+                batchIndex = 0,
+                items = listOf("译文"),
+                tokensUsed = 0,
+                inputTokens = 0,
+                outputTokens = 0,
+                cacheTokens = 0
+            )
+        )
+
+        viewModel.resumeFromJob(jobId)
+        advanceUntilIdle()
+        viewModel.onStartTranslation()
+        advanceUntilIdle()
+
+        val config = capturedConfig.captured
+        assertEquals(PromptProfile.HY_MT, config.promptProfile)
+        assertEquals(TranslationMode.PROOFREAD, config.mode)
+        assertEquals("日语", config.sourceLang)
+        assertEquals("中文", config.targetLang)
+        assertEquals("hy-model", config.model.modelId)
+        assertTrue(config.model.provider is LlmProvider.LmStudio)
+        val provider = config.model.provider as LlmProvider.LmStudio
+        assertEquals("lm-studio-key", provider.apiKey)
+        assertEquals(baseUrl, provider.baseUrl)
+        assertEquals(1, config.batchSize)
+        assertEquals(3, config.concurrency)
     }
 
     // ═══════════════════════════════════════════════
