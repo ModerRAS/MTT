@@ -6,6 +6,7 @@ import com.mtt.app.core.error.Result
 import com.mtt.app.data.model.ChannelConfig
 import com.mtt.app.data.model.ChannelType
 import com.mtt.app.data.model.FetchedModel
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.remote.ModelFetcher
 import com.mtt.app.data.security.SecureStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -64,9 +65,16 @@ class SettingsViewModel @Inject constructor(
             ?.toIntOrNull() ?: 50
         val concurrency = secureStorage.getValue(SecureStorage.KEY_CONCURRENCY)
             ?.toIntOrNull() ?: 1
+        val promptProfile = runCatching {
+            PromptProfile.valueOf(
+                secureStorage.getValue(SecureStorage.KEY_PROMPT_PROFILE)
+                    ?: PromptProfile.AINIEE_TOOL.name
+            )
+        }.getOrDefault(PromptProfile.AINIEE_TOOL)
         _uiState.update { it.copy(
             batchSize = batchSize.coerceIn(1, 200),
-            concurrency = concurrency.coerceIn(1, 10)
+            concurrency = concurrency.coerceIn(1, 10),
+            promptProfile = promptProfile
         )}
     }
 
@@ -78,6 +86,7 @@ class SettingsViewModel @Inject constructor(
         val state = _uiState.value
         secureStorage.saveValue(SecureStorage.KEY_BATCH_SIZE, state.batchSize.toString())
         secureStorage.saveValue(SecureStorage.KEY_CONCURRENCY, state.concurrency.toString())
+        secureStorage.saveValue(SecureStorage.KEY_PROMPT_PROFILE, state.promptProfile.name)
     }
 
     // ── Active Config ─────────────────────────────
@@ -319,6 +328,13 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(concurrency = conc.coerceIn(1, 10)) }
     }
 
+    /**
+     * Update prompt profile used by translation execution.
+     */
+    fun onPromptProfileChange(profile: PromptProfile) {
+        _uiState.update { it.copy(promptProfile = profile) }
+    }
+
     // ── Global Message ────────────────────────────
 
     /**
@@ -353,6 +369,8 @@ data class SettingsUiState(
     val batchSize: Int = 50,
     /** Translation pipeline: parallel API calls. */
     val concurrency: Int = 1,
+    /** Translation pipeline: prompt template family. */
+    val promptProfile: PromptProfile = PromptProfile.AINIEE_TOOL,
     /** Global Snackbar message (null = no message). */
     val globalMessage: String? = null
 )

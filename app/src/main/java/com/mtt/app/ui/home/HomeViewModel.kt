@@ -20,6 +20,7 @@ import com.mtt.app.data.model.ExtractionJobEntity
 import com.mtt.app.data.model.GlossaryEntryEntity
 import com.mtt.app.data.model.LlmProvider
 import com.mtt.app.data.model.ModelInfo
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.model.TranslationConfig
 import com.mtt.app.data.model.TranslationJobEntity
 import com.mtt.app.data.model.TranslationMode
@@ -658,6 +659,7 @@ class HomeViewModel @Inject constructor(
         val safeSourceLang = _uiState.value.sourceLang
         val safeTargetLang = _uiState.value.targetLang
         val safeGlossary = glossaryEntries
+        val safePromptProfile = loadPromptProfile()
 
         val savedBatchSize = secureStorage.getValue(SecureStorage.KEY_BATCH_SIZE)?.toIntOrNull() ?: 50
         val savedConcurrency = secureStorage.getValue(SecureStorage.KEY_CONCURRENCY)?.toIntOrNull() ?: 1
@@ -671,9 +673,18 @@ class HomeViewModel @Inject constructor(
             temperature = temperature,
             maxTokens = maxTokens,
             batchSize = savedBatchSize.coerceIn(1, 200),
-            concurrency = savedConcurrency.coerceIn(1, 10)
+            concurrency = savedConcurrency.coerceIn(1, 10),
+            promptProfile = safePromptProfile
         )
     }
+
+    private fun loadPromptProfile(): PromptProfile =
+        runCatching {
+            PromptProfile.valueOf(
+                secureStorage.getValue(SecureStorage.KEY_PROMPT_PROFILE)
+                    ?: PromptProfile.AINIEE_TOOL.name
+            )
+        }.getOrDefault(PromptProfile.AINIEE_TOOL)
 
     private suspend fun loadResultsFromCache() {
         try {

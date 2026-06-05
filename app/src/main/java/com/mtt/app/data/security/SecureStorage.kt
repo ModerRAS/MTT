@@ -206,5 +206,6 @@ class SecureStorage(
         // Pipeline config keys
         const val KEY_BATCH_SIZE = "batch_size"       // texts per API call
         const val KEY_CONCURRENCY = "concurrency"     // parallel batches
+        const val KEY_PROMPT_PROFILE = "prompt_profile"
     }
 }

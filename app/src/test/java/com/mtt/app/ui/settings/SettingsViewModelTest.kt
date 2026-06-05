@@ -3,6 +3,7 @@ package com.mtt.app.ui.settings
 import com.mtt.app.data.model.ChannelConfig
 import com.mtt.app.data.model.ChannelType
 import com.mtt.app.data.model.FetchedModel
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.remote.ModelFetcher
 import com.mtt.app.data.security.SecureStorage
 import io.mockk.every
@@ -137,6 +138,24 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `loadSettings loads prompt profile from storage`() {
+        every { secureStorage.getValue(SecureStorage.KEY_PROMPT_PROFILE) } returns "HY_MT"
+
+        viewModel.loadSettings()
+
+        assertEquals(PromptProfile.HY_MT, viewModel.uiState.value.promptProfile)
+    }
+
+    @Test
+    fun `loadSettings defaults invalid prompt profile to ainiee tool`() {
+        every { secureStorage.getValue(SecureStorage.KEY_PROMPT_PROFILE) } returns "invalid"
+
+        viewModel.loadSettings()
+
+        assertEquals(PromptProfile.AINIEE_TOOL, viewModel.uiState.value.promptProfile)
+    }
+
+    @Test
     fun `saveSettings persists batch size and concurrency`() {
         viewModel.onBatchSizeChange(100)
         viewModel.onConcurrencyChange(5)
@@ -147,6 +166,15 @@ class SettingsViewModelTest {
             secureStorage.saveValue(SecureStorage.KEY_BATCH_SIZE, "100")
             secureStorage.saveValue(SecureStorage.KEY_CONCURRENCY, "5")
         }
+    }
+
+    @Test
+    fun `saveSettings persists prompt profile`() {
+        viewModel.onPromptProfileChange(PromptProfile.HY_MT)
+
+        viewModel.saveSettings()
+
+        verify { secureStorage.saveValue(SecureStorage.KEY_PROMPT_PROFILE, "HY_MT") }
     }
 
     @Test
@@ -222,6 +250,15 @@ class SettingsViewModelTest {
 
         viewModel.updateFormType(ChannelType.ANTHROPIC)
         assertEquals(ChannelType.ANTHROPIC, viewModel.uiState.value.newChannelForm.type)
+    }
+
+    @Test
+    fun `updateFormType supports LM Studio`() {
+        viewModel.toggleAddChannel()
+
+        viewModel.updateFormType(ChannelType.LM_STUDIO)
+
+        assertEquals(ChannelType.LM_STUDIO, viewModel.uiState.value.newChannelForm.type)
     }
 
     @Test
