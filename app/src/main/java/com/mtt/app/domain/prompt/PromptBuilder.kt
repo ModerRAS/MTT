@@ -1,5 +1,6 @@
 package com.mtt.app.domain.prompt
 
+import com.mtt.app.data.model.GlossaryEntryEntity
 import com.mtt.app.data.model.TranslationMode
 
 /**
@@ -56,6 +57,49 @@ object PromptBuilder {
         val systemPrompt = buildSystemPrompt(TranslationMode.PROOFREAD, sourceLang, targetLang, glossary, "")
         val userMessage = buildUserMessage(items, "这是你接下来的校对任务", "")
         return PromptResult(systemPrompt, userMessage)
+    }
+
+    fun buildHyMtPrompt(
+        sourceText: String,
+        sourceLang: String,
+        targetLang: String,
+        terminology: List<GlossaryEntryEntity>,
+        previousContext: String
+    ): PromptResult {
+        val userMessage = when {
+            sourceText.contains("<sn>") || sourceText.contains("</sn>") -> {
+                "将以下<source></source>之间的文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释，原文中的<sn></sn>标签表示标签内文本包含格式信息，需要在译文中相应的位置尽量保留该标签。输出格式为：<target>str</target>\n\n<source>$sourceText</source>"
+            }
+            previousContext.isNotBlank() -> {
+                buildString {
+                    appendTerminologyReference(terminology)
+                    append(previousContext.trim())
+                    append("\n参考上面的信息，把下面的文本翻译成")
+                    append(targetLang)
+                    append("，注意不需要翻译上文，也不要额外解释：\n")
+                    append(sourceText)
+                }
+            }
+            shouldUseChineseHyMtTemplate(sourceLang, targetLang) -> {
+                buildString {
+                    appendTerminologyReference(terminology)
+                    append("将以下文本翻译为")
+                    append(targetLang)
+                    append("，注意只需要输出翻译后的结果，不要额外解释：\n\n")
+                    append(sourceText)
+                }
+            }
+            else -> {
+                buildString {
+                    appendTerminologyReference(terminology)
+                    append("Translate the following segment into ")
+                    append(targetLang)
+                    append(", without additional explanation.\n\n")
+                    append(sourceText)
+                }
+            }
+        }
+        return PromptResult(systemPrompt = "", userMessage = userMessage)
     }
 
     // ──────────────────────────────────────────────
@@ -206,5 +250,24 @@ object PromptBuilder {
             sb.appendLine()
             sb.append(section.trim())
         }
+    }
+
+    private fun shouldUseChineseHyMtTemplate(sourceLang: String, targetLang: String): Boolean {
+        return listOf(sourceLang, targetLang).any { lang ->
+            val normalized = lang.lowercase()
+            normalized.contains("中文") ||
+                normalized.contains("chinese") ||
+                normalized.contains("zh")
+        }
+    }
+
+    private fun StringBuilder.appendTerminologyReference(terminology: List<GlossaryEntryEntity>) {
+        if (terminology.isEmpty()) return
+
+        appendLine("参考下面的翻译：")
+        terminology.forEach { entry ->
+            appendLine("${entry.sourceTerm} 翻译成 ${entry.targetTerm}")
+        }
+        appendLine()
     }
 }
