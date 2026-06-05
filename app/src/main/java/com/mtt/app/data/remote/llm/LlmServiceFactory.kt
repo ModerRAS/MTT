@@ -9,6 +9,7 @@ import com.mtt.app.data.remote.openai.OpenAiClient
  *
  * Dispatches based on [LlmProvider] type:
  * - [LlmProvider.OpenAI] → [OpenAiLlmService]
+ * - [LlmProvider.LmStudio] → [OpenAiLlmService]
  * - [LlmProvider.Anthropic] → [AnthropicLlmService]
  */
 object LlmServiceFactory {
@@ -28,6 +29,7 @@ object LlmServiceFactory {
     ): LlmService {
         return when (provider) {
             is LlmProvider.OpenAI -> OpenAiLlmService(openAiClient)
+            is LlmProvider.LmStudio -> OpenAiLlmService(openAiClient)
             is LlmProvider.Anthropic -> AnthropicLlmService(anthropicClient)
         }
     }

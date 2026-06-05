@@ -406,6 +406,7 @@ private fun ChannelCard(
                             text = when (channel.type) {
                                 ChannelType.OPENAI -> "OpenAI"
                                 ChannelType.ANTHROPIC -> "Anthropic"
+                                ChannelType.LM_STUDIO -> "LM Studio"
                             }
                         )
                     }
@@ -642,6 +643,7 @@ private fun ChannelFormDialog(
                         value = when (form.type) {
                             ChannelType.OPENAI -> "OpenAI"
                             ChannelType.ANTHROPIC -> "Anthropic"
+                            ChannelType.LM_STUDIO -> "LM Studio"
                         },
                         onValueChange = {},
                         readOnly = true,
@@ -671,6 +673,14 @@ private fun ChannelFormDialog(
                             },
                             contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
                         )
+                        DropdownMenuItem(
+                            text = { Text("LM Studio") },
+                            onClick = {
+                                onTypeChange(ChannelType.LM_STUDIO)
+                                typeExpanded = false
+                            },
+                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
+                        )
                     }
                 }
 
@@ -684,6 +694,7 @@ private fun ChannelFormDialog(
                             when (form.type) {
                                 ChannelType.OPENAI -> "https://api.openai.com/v1"
                                 ChannelType.ANTHROPIC -> "https://api.anthropic.com"
+                                ChannelType.LM_STUDIO -> "http://10.0.2.2:1234/v1"
                             }
                         )
                     },

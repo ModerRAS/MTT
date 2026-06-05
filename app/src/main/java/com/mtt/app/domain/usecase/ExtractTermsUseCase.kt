@@ -1063,6 +1063,11 @@ class ExtractTermsUseCase @Inject constructor(
                 val dummyAnthropic = AnthropicClient(okHttpClient, "", "")
                 LlmServiceFactory.create(provider, openAiClient, dummyAnthropic)
             }
+            is LlmProvider.LmStudio -> {
+                val openAiClient = OpenAiClient(okHttpClient, provider.apiKey, provider.baseUrl)
+                val dummyAnthropic = AnthropicClient(okHttpClient, "", "")
+                LlmServiceFactory.create(provider, openAiClient, dummyAnthropic)
+            }
             is LlmProvider.Anthropic -> {
                 val dummyOpenAi = OpenAiClient(okHttpClient, "", "")
                 val anthropicClient = AnthropicClient(okHttpClient, provider.apiKey, provider.baseUrl)

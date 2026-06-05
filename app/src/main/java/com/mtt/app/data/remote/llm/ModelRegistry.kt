@@ -99,6 +99,7 @@ object ModelRegistry {
         return when (provider) {
             is LlmProvider.OpenAI -> allModels.filter { it.provider is LlmProvider.OpenAI }
             is LlmProvider.Anthropic -> allModels.filter { it.provider is LlmProvider.Anthropic }
+            is LlmProvider.LmStudio -> allModels.filter { it.provider is LlmProvider.LmStudio }
         }
     }
 

@@ -9,6 +9,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
@@ -98,6 +99,22 @@ class ModelTest {
         val provider = LlmProvider.Anthropic("test-key", customUrl)
         assertEquals("test-key", provider.apiKey)
         assertEquals(customUrl, provider.baseUrl)
+    }
+
+    @Test
+    fun `LmStudio provider has correct default baseUrl`() {
+        val provider = LlmProvider.LmStudio("test-key")
+        assertEquals("test-key", provider.apiKey)
+        assertEquals("http://10.0.2.2:1234/v1", provider.baseUrl)
+    }
+
+    @Test
+    fun `LmStudio provider is distinct from OpenAI provider`() {
+        val openAi = LlmProvider.OpenAI("test-key", "http://localhost:1234/v1")
+        val provider: LlmProvider = LlmProvider.LmStudio("test-key", "http://localhost:1234/v1")
+
+        assertFalse(provider is LlmProvider.OpenAI)
+        assertNotEquals(openAi, provider)
     }
 
     // ═══════════════════════════════════════════════

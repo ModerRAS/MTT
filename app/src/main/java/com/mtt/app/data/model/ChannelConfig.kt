@@ -9,7 +9,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ChannelType {
     @SerialName("openai") OPENAI,
-    @SerialName("anthropic") ANTHROPIC
+    @SerialName("anthropic") ANTHROPIC,
+    @SerialName("lm_studio") LM_STUDIO
 }
 
 /**

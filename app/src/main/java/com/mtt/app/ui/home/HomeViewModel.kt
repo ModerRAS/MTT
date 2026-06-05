@@ -252,6 +252,7 @@ class HomeViewModel @Inject constructor(
         val provider = when (channel.type) {
             ChannelType.OPENAI -> LlmProvider.OpenAI(channel.apiKey, channel.baseUrl)
             ChannelType.ANTHROPIC -> LlmProvider.Anthropic(channel.apiKey, channel.baseUrl)
+            ChannelType.LM_STUDIO -> LlmProvider.LmStudio(channel.apiKey, channel.baseUrl)
         }
 
         modelInfo = ModelInfo(
