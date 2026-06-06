@@ -12,6 +12,7 @@ package com.mtt.app.data.model
  * @param maxTokens Maximum output tokens per batch
  * @param batchSize Number of texts to send in a single API call (1–200, default 50)
  * @param concurrency Number of batches to process in parallel (1–10, default 1)
+ * @param promptProfile Prompt template family to use
  */
 data class TranslationConfig(
     val mode: TranslationMode,
@@ -22,5 +23,6 @@ data class TranslationConfig(
     val temperature: Float = 0.3f,
     val maxTokens: Int = 16384,
     val batchSize: Int = 50,
-    val concurrency: Int = 1
+    val concurrency: Int = 1,
+    val promptProfile: PromptProfile = PromptProfile.AINIEE_TOOL
 )

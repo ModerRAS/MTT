@@ -34,6 +34,7 @@ class ModelFetcher @Inject constructor(
         return when (channel.type) {
             ChannelType.OPENAI -> fetchOpenAiModels(channel)
             ChannelType.ANTHROPIC -> fetchAnthropicModels()
+            ChannelType.LM_STUDIO -> fetchOpenAiModels(channel)
         }
     }
 

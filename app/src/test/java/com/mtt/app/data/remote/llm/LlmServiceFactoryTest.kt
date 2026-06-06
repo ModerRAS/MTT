@@ -35,6 +35,17 @@ class LlmServiceFactoryTest {
     }
 
     @Test
+    fun `create with LmStudio provider returns OpenAiLlmService`() {
+        val openAiClient: OpenAiClient = mockk()
+        val anthropicClient: AnthropicClient = mockk()
+        val provider = LlmProvider.LmStudio(apiKey = "test-key")
+
+        val service = LlmServiceFactory.create(provider, openAiClient, anthropicClient)
+
+        assertTrue("Expected OpenAiLlmService for LM Studio", service is OpenAiLlmService)
+    }
+
+    @Test
     fun `create with OpenAI passes correct client to service`() {
         val openAiClient: OpenAiClient = mockk()
         val anthropicClient: AnthropicClient = mockk()

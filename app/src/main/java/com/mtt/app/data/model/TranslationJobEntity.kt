@@ -53,7 +53,7 @@ data class TranslationJobEntity(
     val sourceFileName: String?,
 
     /**
-     * JSON-serialized resume config containing mode, model info (without API key),
+     * JSON-serialized resume config containing mode, prompt profile, model info (without API key),
      * source/target language, temperature, maxTokens, batchSize, concurrency.
      */
     @ColumnInfo(name = "config_json")
@@ -132,16 +132,20 @@ data class TranslationJobEntity(
         fun serializeConfig(config: TranslationConfig): String {
             val model = config.model
             val providerType = when (model.provider) {
+                is LlmProvider.LmStudio -> "lm_studio"
                 is LlmProvider.OpenAI -> "openai"
                 is LlmProvider.Anthropic -> "anthropic"
             }
-            val baseUrl = when (model.provider) {
-                is LlmProvider.OpenAI -> model.provider.baseUrl
-                is LlmProvider.Anthropic -> model.provider.baseUrl
+            val provider = model.provider
+            val baseUrl = when (provider) {
+                is LlmProvider.LmStudio -> provider.baseUrl
+                is LlmProvider.OpenAI -> provider.baseUrl
+                is LlmProvider.Anthropic -> provider.baseUrl
             }
 
             return JSONObject().apply {
                 put("mode", config.mode.name)
+                put("promptProfile", config.promptProfile.name)
                 put("modelId", model.modelId)
                 put("modelDisplayName", model.displayName)
                 put("modelContextWindow", model.contextWindow)
@@ -170,6 +174,9 @@ data class TranslationJobEntity(
         ): TranslationConfig {
             val obj = JSONObject(json)
             val mode = TranslationMode.valueOf(obj.getString("mode"))
+            val promptProfile = runCatching {
+                PromptProfile.valueOf(obj.optString("promptProfile", PromptProfile.AINIEE_TOOL.name))
+            }.getOrDefault(PromptProfile.AINIEE_TOOL)
             val modelId = obj.getString("modelId")
             val displayName = obj.optString("modelDisplayName", modelId)
             val contextWindow = obj.optInt("modelContextWindow", 128000)
@@ -178,6 +185,7 @@ data class TranslationJobEntity(
             val isCustom = obj.optBoolean("modelIsCustom", false)
 
             val provider = when (providerType) {
+                "lm_studio" -> LlmProvider.LmStudio(apiKey, modelBaseUrl)
                 "anthropic" -> LlmProvider.Anthropic(apiKey, modelBaseUrl)
                 else -> LlmProvider.OpenAI(apiKey, modelBaseUrl)
             }
@@ -196,6 +204,7 @@ data class TranslationJobEntity(
                 sourceLang = obj.getString("sourceLang"),
                 targetLang = obj.getString("targetLang"),
                 glossaryEntries = glossaryEntries,
+                promptProfile = promptProfile,
                 temperature = obj.optDouble("temperature", 0.3).toFloat(),
                 maxTokens = obj.optInt("maxTokens", 4096),
                 batchSize = obj.optInt("batchSize", 50),

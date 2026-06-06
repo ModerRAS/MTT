@@ -15,6 +15,7 @@ import com.mtt.app.data.model.TranslationConfig
 import com.mtt.app.data.model.TranslationMode
 import com.mtt.app.data.model.TranslationResponse
 import com.mtt.app.data.model.LlmProvider
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.remote.anthropic.AnthropicClient
 import com.mtt.app.data.remote.llm.LlmService
 import com.mtt.app.data.remote.llm.LlmServiceFactory
@@ -81,6 +82,11 @@ class TranslationExecutor @Inject constructor(
                 val dummyAnthropic = AnthropicClient(okHttpClient, "", "")
                 LlmServiceFactory.create(provider, openAiClient, dummyAnthropic)
             }
+            is LlmProvider.LmStudio -> {
+                val openAiClient = OpenAiClient(okHttpClient, provider.apiKey, provider.baseUrl)
+                val dummyAnthropic = AnthropicClient(okHttpClient, "", "")
+                LlmServiceFactory.create(provider, openAiClient, dummyAnthropic)
+            }
             is LlmProvider.Anthropic -> {
                 val dummyOpenAi = OpenAiClient(okHttpClient, "", "")
                 val anthropicClient = AnthropicClient(okHttpClient, provider.apiKey, provider.baseUrl)
@@ -139,7 +145,7 @@ class TranslationExecutor @Inject constructor(
         projectId: String,
         emitProgress: suspend (BatchResult) -> Unit
     ): BatchResult {
-        val batchSize = config.batchSize.coerceAtLeast(1)
+        val batchSize = effectiveBatchSize(config)
 
         // ── Phase 1: Preprocess ALL texts globally ──
         val allTextSegments = texts.mapIndexed { idx, text ->
@@ -192,7 +198,8 @@ class TranslationExecutor @Inject constructor(
 
         // ── Phase 2: Cache check (batch) — skip already-translated texts ──
         val llmTexts = llmPositions.map { globalNonEmptyItems[it].second }
-        val cachedMap = cacheManager.getCachedBatch(llmTexts, config.mode, config.model.modelId, projectId)
+        val cacheModelId = cacheModelId(config)
+        val cachedMap = cacheManager.getCachedBatch(llmTexts, config.mode, cacheModelId, projectId)
         val llmIterator = llmPositions.iterator()
         while (llmIterator.hasNext()) {
             val pos = llmIterator.next()
@@ -284,8 +291,6 @@ class TranslationExecutor @Inject constructor(
                             for (localFailedPos in chunkResult.failedPositions) {
                                 globalFailedPositions.add(chunkPositions[localFailedPos])
                             }
-                            // Track failed positions for cache-skipping
-                            failedGlobalPositions.addAll(globalFailedPositions)
                             Pair(chunkPositions, LlmChunkResult(
                                 translations = globalTranslations,
                                 tokensUsed = chunkResult.tokensUsed,
@@ -299,6 +304,7 @@ class TranslationExecutor @Inject constructor(
                 for (deferred in deferreds) {
                     val (chunkPositions, chunkResult) = deferred.await()
                     globalResultMap.putAll(chunkResult.translations)
+                    failedGlobalPositions.addAll(chunkResult.failedPositions)
                     totalTokens += chunkResult.tokensUsed
                     totalInputTokens += chunkResult.inputTokens
                     totalOutputTokens += chunkResult.outputTokens
@@ -403,7 +409,7 @@ class TranslationExecutor @Inject constructor(
                     sourceText = texts[textIdx],
                     translation = translated,
                     mode = config.mode,
-                    modelId = config.model.modelId,
+                    modelId = cacheModelId,
                     projectId = projectId
                 )
                 savedTexts.add(textIdx)
@@ -428,6 +434,16 @@ class TranslationExecutor @Inject constructor(
             )
         }
     }
+
+    private fun effectiveBatchSize(config: TranslationConfig): Int =
+        if (config.promptProfile == PromptProfile.HY_MT) 1 else config.batchSize.coerceAtLeast(1)
+
+    private fun cacheModelId(config: TranslationConfig): String =
+        if (config.promptProfile == PromptProfile.AINIEE_TOOL) {
+            config.model.modelId
+        } else {
+            "${config.model.modelId}:${config.promptProfile.name}"
+        }
 
     // ──────────────────────────────────────────────
     //  Control character preservation check
@@ -556,6 +572,10 @@ class TranslationExecutor @Inject constructor(
     ): LlmChunkResult {
         if (items.isEmpty()) {
             return LlmChunkResult(translations = emptyMap(), tokensUsed = 0, inputTokens = 0, outputTokens = 0, failedPositions = emptySet())
+        }
+
+        if (config.promptProfile == PromptProfile.HY_MT) {
+            return executeHyMtDirectLoop(items, config, glossaryEntries)
         }
 
         // Token estimation
@@ -765,6 +785,110 @@ class TranslationExecutor @Inject constructor(
         )
     }
 
+    private suspend fun executeHyMtDirectLoop(
+        items: List<Pair<Int, String>>,
+        config: TranslationConfig,
+        glossaryEntries: List<GlossaryEntry>
+    ): LlmChunkResult {
+        val localResultMap = mutableMapOf<Int, String>()
+        val failedPositions = mutableSetOf<Int>()
+        var totalTokens = 0
+        var totalInputTokens = 0
+        var totalOutputTokens = 0
+
+        for ((localPos, item) in items.withIndex()) {
+            val prompt = PromptBuilder.buildHyMtPrompt(
+                sourceText = item.second,
+                sourceLang = config.sourceLang,
+                targetLang = config.targetLang,
+                terminology = hyMtTerminologyFor(item.second, glossaryEntries),
+                previousContext = ""
+            )
+            val estimatedTokens = TokenEstimator.estimateBatch(
+                texts = listOf(item.second),
+                systemPrompt = prompt.systemPrompt,
+                userPromptPrefix = prompt.userMessage
+            )
+
+            if (!TokenEstimator.canFitInContext(estimatedTokens, config.model)) {
+                AppLogger.w(TAG, "HY-MT item #${item.first} exceeds context window, passthrough")
+                localResultMap[localPos] = item.second
+                failedPositions.add(localPos)
+                continue
+            }
+
+            try {
+                rateLimiter.acquire(estimatedTokens)
+                val response = currentLlmService!!.translate(
+                    LlmRequestConfig(
+                        messages = listOf(LlmRequestConfig.Message("user", prompt.userMessage)),
+                        systemPrompt = prompt.systemPrompt,
+                        model = config.model,
+                        temperature = config.temperature,
+                        maxTokens = config.maxTokens,
+                        toolChoice = null
+                    )
+                )
+
+                totalTokens += response.tokensUsed
+                totalInputTokens += response.inputTokens
+                totalOutputTokens += response.outputTokens
+
+                val parsed = HyMtResponseParser.parse(response.content)
+                if (parsed.isNotBlank() && hasControlCharsPreserved(item.second, parsed)) {
+                    localResultMap[localPos] = parsed
+                } else {
+                    AppLogger.d(TAG, "HY-MT invalid direct output for #${item.first}, passthrough")
+                    localResultMap[localPos] = item.second
+                    failedPositions.add(localPos)
+                }
+            } catch (e: RateLimitException) {
+                AppLogger.w(TAG, "HY-MT rate limited for item #${item.first}: ${e.message}")
+                localResultMap[localPos] = item.second
+                failedPositions.add(localPos)
+            } catch (e: ApiException) {
+                AppLogger.w(TAG, "HY-MT API error for item #${item.first}: ${e.message}")
+                localResultMap[localPos] = item.second
+                failedPositions.add(localPos)
+            } catch (e: NetworkException) {
+                AppLogger.w(TAG, "HY-MT network error for item #${item.first}: ${e.message}")
+                localResultMap[localPos] = item.second
+                failedPositions.add(localPos)
+            }
+        }
+
+        return LlmChunkResult(
+            translations = localResultMap,
+            tokensUsed = totalTokens,
+            inputTokens = totalInputTokens,
+            outputTokens = totalOutputTokens,
+            failedPositions = failedPositions
+        )
+    }
+
+    private fun hyMtTerminologyFor(
+        text: String,
+        glossaryEntries: List<GlossaryEntry>
+    ): List<GlossaryEntryEntity> {
+        return GlossaryEngine.match(text, glossaryEntries)
+            .map { match -> match.entry }
+            .filter { entry -> entry.target.isNotBlank() }
+            .distinctBy { entry -> entry.source to entry.target }
+            .map { entry ->
+                GlossaryEntryEntity(
+                    projectId = CacheManager.DEFAULT_PROJECT_ID,
+                    sourceTerm = entry.source,
+                    targetTerm = entry.target,
+                    matchType = when {
+                        entry.isRegex -> GlossaryEntryEntity.MATCH_TYPE_REGEX
+                        !entry.isCaseSensitive -> GlossaryEntryEntity.MATCH_TYPE_CASE_INSENSITIVE
+                        else -> GlossaryEntryEntity.MATCH_TYPE_EXACT
+                    },
+                    info = entry.remark
+                )
+            }
+    }
+
 
 
     // ──────────────────────────────────────────────
@@ -945,7 +1069,7 @@ class TranslationExecutor @Inject constructor(
                     sourceText = texts[textIdx],
                     translation = rebuilt,
                     mode = config.mode,
-                    modelId = config.model.modelId,
+                    modelId = cacheModelId(config),
                     projectId = projectId
                 )
                 savedTexts.add(textIdx)

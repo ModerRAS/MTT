@@ -312,6 +312,84 @@ class TranslationExecutorTest {
     }
 
     @Test
+    fun `HY MT sends requests without toolChoice`() = runBlocking {
+        val recordingService = RecordingDirectLlmService()
+        executor.llmServiceOverride = recordingService
+        val config = testConfig.copy(promptProfile = PromptProfile.HY_MT)
+
+        val results = executor.executeBatch(listOf("Hello"), config).toList()
+
+        val success = results.last() as BatchResult.Success
+        assertEquals(listOf("你好"), success.items)
+        assertEquals(listOf(null), recordingService.toolChoices)
+        coVerify {
+            cacheManager.saveToCache(
+                "Hello",
+                "你好",
+                TranslationMode.TRANSLATE,
+                "gpt-4o-mini:HY_MT",
+                CacheManager.DEFAULT_PROJECT_ID
+            )
+        }
+    }
+
+    @Test
+    fun `HY MT uses effective batch size one`() = runBlocking {
+        val recordingService = RecordingDirectLlmService()
+        executor.llmServiceOverride = recordingService
+        val config = testConfig.copy(promptProfile = PromptProfile.HY_MT, batchSize = 50)
+
+        executor.executeBatch(listOf("Hello", "World"), config).toList()
+
+        assertEquals(2, recordingService.userMessages.size)
+        assertTrue(recordingService.userMessages.all { !it.contains("<textarea>") })
+    }
+
+    @Test
+    fun `AINIEE TOOL still sends output translations toolChoice`() = runBlocking {
+        val recordingService = RecordingToolChoiceLlmService()
+        executor.llmServiceOverride = recordingService
+        val config = testConfig.copy(promptProfile = PromptProfile.AINIEE_TOOL)
+
+        executor.executeBatch(listOf("Hello"), config).toList()
+
+        assertEquals(listOf("output_translations"), recordingService.toolChoices)
+    }
+
+    @Test
+    fun `HY MT uses prompt profile scoped cache key`() = runBlocking {
+        val recordingService = RecordingDirectLlmService()
+        executor.llmServiceOverride = recordingService
+        val config = testConfig.copy(promptProfile = PromptProfile.HY_MT)
+
+        executor.executeBatch(listOf("Hello"), config).toList()
+
+        coVerify {
+            cacheManager.getCachedBatch(
+                listOf("Hello"),
+                TranslationMode.TRANSLATE,
+                "gpt-4o-mini:HY_MT",
+                CacheManager.DEFAULT_PROJECT_ID
+            )
+        }
+        assertEquals(1, recordingService.userMessages.size)
+    }
+
+    @Test
+    fun `HY MT blank direct response is treated as failed and not cached`() = runBlocking {
+        executor.llmServiceOverride = BlankDirectLlmService()
+        val config = testConfig.copy(promptProfile = PromptProfile.HY_MT)
+
+        val results = executor.executeBatch(listOf("Hello"), config).toList()
+
+        val success = results.last() as BatchResult.Success
+        assertEquals(listOf("Hello"), success.items)
+        coVerify(exactly = 0) {
+            cacheManager.saveToCache("Hello", any(), any(), any(), any())
+        }
+    }
+
+    @Test
     fun `executeBatch emits verification and retry events for permanently untranslated item`() = runBlocking {
         executor.llmServiceOverride = FakeLlmService(simulateUntranslatedIndices = setOf(0))
         val config = testConfig.copy(batchSize = 8)
@@ -466,5 +544,56 @@ class TranslationExecutorTest {
                 numberedLine.matchEntire(line)?.groupValues?.get(1)
             }
         }
+    }
+
+    private class RecordingDirectLlmService : LlmService {
+        val toolChoices = mutableListOf<String?>()
+        val userMessages = mutableListOf<String>()
+
+        override suspend fun translate(config: LlmRequestConfig): TranslationResponse {
+            toolChoices.add(config.toolChoice)
+            userMessages.add(config.messages.single().content)
+            return TranslationResponse(
+                content = "<think>draft</think><target>你好</target>",
+                model = config.model.modelId,
+                tokensUsed = 10,
+                inputTokens = 5,
+                outputTokens = 5
+            )
+        }
+
+        override suspend fun testConnection(modelId: String): Boolean = true
+    }
+
+    private class RecordingToolChoiceLlmService : LlmService {
+        val toolChoices = mutableListOf<String?>()
+
+        override suspend fun translate(config: LlmRequestConfig): TranslationResponse {
+            toolChoices.add(config.toolChoice)
+            return TranslationResponse(
+                content = "你好",
+                model = config.model.modelId,
+                tokensUsed = 10,
+                inputTokens = 5,
+                outputTokens = 5,
+                translationPairs = listOf(TranslationPair(source = "Hello", translated = "你好"))
+            )
+        }
+
+        override suspend fun testConnection(modelId: String): Boolean = true
+    }
+
+    private class BlankDirectLlmService : LlmService {
+        override suspend fun translate(config: LlmRequestConfig): TranslationResponse {
+            return TranslationResponse(
+                content = "   ",
+                model = config.model.modelId,
+                tokensUsed = 10,
+                inputTokens = 5,
+                outputTokens = 5
+            )
+        }
+
+        override suspend fun testConnection(modelId: String): Boolean = true
     }
 }

@@ -18,6 +18,7 @@ import com.mtt.app.data.model.ExtractionJobEntity
 import com.mtt.app.data.model.GlossaryEntryEntity
 import com.mtt.app.data.model.LlmProvider
 import com.mtt.app.data.model.ModelInfo
+import com.mtt.app.data.model.PromptProfile
 import com.mtt.app.data.model.TranslationConfig
 import com.mtt.app.data.model.TranslationJobEntity
 import com.mtt.app.data.model.TranslationMode
@@ -28,6 +29,7 @@ import com.mtt.app.data.security.SecureStorage
 import com.mtt.app.domain.pipeline.BatchResult
 import com.mtt.app.data.model.FailedItem
 import com.mtt.app.service.TranslationService
+import com.mtt.app.ui.common.TranslationJobConfigRestorer
 import com.mtt.app.ui.glossary.ExtractionProgress
 import com.mtt.app.domain.usecase.TranslateTextsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -331,6 +333,7 @@ class TranslationViewModel @Inject constructor(
     private var maxTokens: Int = 16384
     private var glossaryEntries: List<GlossaryEntryEntity> = emptyList()
     private var modelInfo: ModelInfo = ModelRegistry.defaultOpenAiModel
+    private var resumedConfigOverride: TranslationConfig? = null
 
     /**
      * Load the saved model configuration from SecureStorage.
@@ -403,6 +406,7 @@ class TranslationViewModel @Inject constructor(
      * [TranslationUiState.Idle] on success or [TranslationUiState.Error] on failure.
      */
     fun onFileSelected(uri: Uri, fileName: String? = null) {
+        clearResumedConfigOverride()
         _uiState.value = TranslationUiState.Loading("Reading file...")
         _selectedFileUri.value = uri.toString()
         if (fileName != null) _selectedFileName.value = fileName
@@ -626,11 +630,15 @@ class TranslationViewModel @Inject constructor(
         val safeSourceLang = (sourceLang as? String) ?: "日语"
         val safeTargetLang = (targetLang as? String) ?: "中文"
         val safeGlossary = (glossaryEntries as? List<GlossaryEntryEntity>) ?: emptyList()
+        resumedConfigOverride?.let { restored ->
+            return restored.copy(glossaryEntries = safeGlossary)
+        }
 
         val savedBatchSize = secureStorage.getValue(SecureStorage.KEY_BATCH_SIZE)
             ?.toIntOrNull() ?: 50
         val savedConcurrency = secureStorage.getValue(SecureStorage.KEY_CONCURRENCY)
             ?.toIntOrNull() ?: 1
+        val safePromptProfile = loadPromptProfile()
 
         return TranslationConfig(
             mode = safeMode,
@@ -641,9 +649,18 @@ class TranslationViewModel @Inject constructor(
             temperature = temperature,
             maxTokens = maxTokens,
             batchSize = savedBatchSize.coerceIn(1, 200),
-            concurrency = savedConcurrency.coerceIn(1, 10)
+            concurrency = savedConcurrency.coerceIn(1, 10),
+            promptProfile = safePromptProfile
         )
     }
+
+    private fun loadPromptProfile(): PromptProfile =
+        runCatching {
+            PromptProfile.valueOf(
+                secureStorage.getValue(SecureStorage.KEY_PROMPT_PROFILE)
+                    ?: PromptProfile.AINIEE_TOOL.name
+            )
+        }.getOrDefault(PromptProfile.AINIEE_TOOL)
 
     /**
      * After the service completes translation, read results from [CacheManager].
@@ -786,7 +803,19 @@ class TranslationViewModel @Inject constructor(
                 // Re-load glossary synchronously BEFORE setting Idle state,
                 // so buildConfig() has the glossary available when user clicks "开始"
                 reloadGlossaryEntriesSync()
-                loadModelFromSettings()
+                val restoredConfig = TranslationJobConfigRestorer.restore(
+                    configJson = meta.configJson,
+                    secureStorage = secureStorage,
+                    glossaryEntries = glossaryEntries
+                )
+                resumedConfigOverride = restoredConfig
+                modelInfo = restoredConfig.model
+                _currentModel.value = restoredConfig.model
+                _currentMode.value = restoredConfig.mode
+                sourceLang = restoredConfig.sourceLang
+                targetLang = restoredConfig.targetLang
+                temperature = restoredConfig.temperature
+                maxTokens = restoredConfig.maxTokens
 
                 // Set up the ViewModel state as if a file was selected
                 sourceTexts = restoredTexts
@@ -817,6 +846,12 @@ class TranslationViewModel @Inject constructor(
                 _uiState.value = TranslationUiState.Error("无法恢复翻译任务")
             }
         }
+    }
+
+    private fun clearResumedConfigOverride() {
+        if (resumedConfigOverride == null) return
+        resumedConfigOverride = null
+        loadModelFromSettings()
     }
 
     /**

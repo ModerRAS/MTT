@@ -65,6 +65,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.mtt.app.data.model.ChannelConfig
 import com.mtt.app.data.model.ChannelType
 import com.mtt.app.data.model.FetchedModel
+import com.mtt.app.data.model.PromptProfile
 
 /**
  * Settings screen for managing LLM provider channels, active model selection,
@@ -113,8 +114,10 @@ fun SettingsScreen(
                 channels = uiState.channels,
                 activeChannelId = uiState.activeChannelId,
                 activeModelId = uiState.activeModelId,
+                promptProfile = uiState.promptProfile,
                 onChannelSelected = viewModel::setActiveChannel,
-                onModelSelected = viewModel::setActiveModel
+                onModelSelected = viewModel::setActiveModel,
+                onPromptProfileSelected = viewModel::onPromptProfileChange
             )
 
             HorizontalDivider()
@@ -203,8 +206,10 @@ private fun ActiveConfigCard(
     channels: List<ChannelConfig>,
     activeChannelId: String?,
     activeModelId: String,
+    promptProfile: PromptProfile,
     onChannelSelected: (String) -> Unit,
-    onModelSelected: (String) -> Unit
+    onModelSelected: (String) -> Unit,
+    onPromptProfileSelected: (PromptProfile) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -238,6 +243,11 @@ private fun ActiveConfigCard(
                 enabled = activeChannel != null
             )
 
+            PromptProfileDropdown(
+                selectedProfile = promptProfile,
+                onProfileSelected = onPromptProfileSelected
+            )
+
             Text(
                 text = "提示: 可在下方添加和管理渠道",
                 style = MaterialTheme.typography.bodySmall,
@@ -246,6 +256,56 @@ private fun ActiveConfigCard(
         }
     }
 }
+
+// ── Prompt Profile Dropdown ───────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PromptProfileDropdown(
+    selectedProfile: PromptProfile,
+    onProfileSelected: (PromptProfile) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it }
+    ) {
+        OutlinedTextField(
+            value = promptProfileLabel(selectedProfile),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("提示词配置") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth(),
+            singleLine = true
+        )
+
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            PromptProfile.entries.forEach { profile ->
+                DropdownMenuItem(
+                    text = { Text(promptProfileLabel(profile)) },
+                    onClick = {
+                        onProfileSelected(profile)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
+                )
+            }
+        }
+    }
+}
+
+private fun promptProfileLabel(profile: PromptProfile): String =
+    when (profile) {
+        PromptProfile.AINIEE_TOOL -> "默认工具调用"
+        PromptProfile.HY_MT -> "腾讯 HY-MT"
+    }
 
 // ── Channel Dropdown ──────────────────────────────
 
@@ -406,6 +466,7 @@ private fun ChannelCard(
                             text = when (channel.type) {
                                 ChannelType.OPENAI -> "OpenAI"
                                 ChannelType.ANTHROPIC -> "Anthropic"
+                                ChannelType.LM_STUDIO -> "LM Studio"
                             }
                         )
                     }
@@ -642,6 +703,7 @@ private fun ChannelFormDialog(
                         value = when (form.type) {
                             ChannelType.OPENAI -> "OpenAI"
                             ChannelType.ANTHROPIC -> "Anthropic"
+                            ChannelType.LM_STUDIO -> "LM Studio"
                         },
                         onValueChange = {},
                         readOnly = true,
@@ -671,6 +733,14 @@ private fun ChannelFormDialog(
                             },
                             contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
                         )
+                        DropdownMenuItem(
+                            text = { Text("LM Studio") },
+                            onClick = {
+                                onTypeChange(ChannelType.LM_STUDIO)
+                                typeExpanded = false
+                            },
+                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
+                        )
                     }
                 }
 
@@ -684,6 +754,7 @@ private fun ChannelFormDialog(
                             when (form.type) {
                                 ChannelType.OPENAI -> "https://api.openai.com/v1"
                                 ChannelType.ANTHROPIC -> "https://api.anthropic.com"
+                                ChannelType.LM_STUDIO -> "http://10.0.2.2:1234/v1"
                             }
                         )
                     },

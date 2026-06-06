@@ -1,5 +1,6 @@
 package com.mtt.app.data.llm
 
+import com.mtt.app.data.model.GlossaryEntryEntity
 import com.mtt.app.data.model.TranslationMode
 import com.mtt.app.domain.prompt.PromptBuilder
 import org.junit.Assert.assertEquals
@@ -54,6 +55,116 @@ class PromptBuilderTest {
         assertFalse(result.userMessage.contains("Previous"))
         assertTrue(result.userMessage.contains("这是你接下来的翻译任务"))
         assertTrue(result.userMessage.contains("1. Test"))
+    }
+
+    // endregion
+
+    // region buildHyMtPrompt tests
+
+    @Test
+    fun buildHyMtPrompt_withChineseTarget_usesChineseTemplate() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Hello world",
+            sourceLang = "English",
+            targetLang = "中文",
+            terminology = emptyList(),
+            previousContext = ""
+        )
+
+        assertEquals("", result.systemPrompt)
+        assertEquals(
+            "将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\nHello world",
+            result.userMessage
+        )
+    }
+
+    @Test
+    fun buildHyMtPrompt_withNonChineseLanguages_usesEnglishTemplate() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Bonjour",
+            sourceLang = "French",
+            targetLang = "English",
+            terminology = emptyList(),
+            previousContext = ""
+        )
+
+        assertEquals("", result.systemPrompt)
+        assertEquals(
+            "Translate the following segment into English, without additional explanation.\n\nBonjour",
+            result.userMessage
+        )
+    }
+
+    @Test
+    fun buildHyMtPrompt_withTerminologyPrependsReference() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Open the inventory.",
+            sourceLang = "English",
+            targetLang = "中文",
+            terminology = listOf(glossaryEntry("inventory", "物品栏")),
+            previousContext = ""
+        )
+
+        assertEquals(
+            "参考下面的翻译：\ninventory 翻译成 物品栏\n\n将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\nOpen the inventory.",
+            result.userMessage
+        )
+    }
+
+    @Test
+    fun buildHyMtPrompt_withTerminologyAndNonChineseLanguages_keepsEnglishTemplate() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Ouvrez l'inventaire.",
+            sourceLang = "French",
+            targetLang = "English",
+            terminology = listOf(glossaryEntry("inventaire", "inventory")),
+            previousContext = ""
+        )
+
+        assertEquals(
+            "参考下面的翻译：\ninventaire 翻译成 inventory\n\nTranslate the following segment into English, without additional explanation.\n\nOuvrez l'inventaire.",
+            result.userMessage
+        )
+    }
+
+    @Test
+    fun buildHyMtPrompt_withContextAndTerminology_usesContextualStyleAfterReference() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Open it.",
+            sourceLang = "English",
+            targetLang = "中文",
+            terminology = listOf(glossaryEntry("inventory", "物品栏")),
+            previousContext = "The player found an inventory."
+        )
+
+        assertEquals(
+            "参考下面的翻译：\ninventory 翻译成 物品栏\n\nThe player found an inventory.\n参考上面的信息，把下面的文本翻译成中文，注意不需要翻译上文，也不要额外解释：\nOpen it.",
+            result.userMessage
+        )
+    }
+
+    @Test
+    fun buildHyMtPrompt_withFormattedSource_usesFormattedTemplate() {
+        val result = PromptBuilder.buildHyMtPrompt(
+            sourceText = "Hello <sn>world</sn>",
+            sourceLang = "English",
+            targetLang = "Japanese",
+            terminology = listOf(glossaryEntry("world", "世界")),
+            previousContext = "previous"
+        )
+
+        assertEquals(
+            "将以下<source></source>之间的文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释，原文中的<sn></sn>标签表示标签内文本包含格式信息，需要在译文中相应的位置尽量保留该标签。输出格式为：<target>str</target>\n\n<source>Hello <sn>world</sn></source>",
+            result.userMessage
+        )
+    }
+
+    private fun glossaryEntry(sourceTerm: String, targetTerm: String): GlossaryEntryEntity {
+        return GlossaryEntryEntity(
+            projectId = "test-project",
+            sourceTerm = sourceTerm,
+            targetTerm = targetTerm
+        )
     }
 
     // endregion
